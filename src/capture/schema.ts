@@ -110,7 +110,7 @@ export function point(value: unknown, path: string): Point {
   };
 }
 
-function station(value: unknown, index: number): Station {
+export function readStation(value: unknown, index: number): Station {
   const path = `stations[${index}]`;
   const v = object(value, path);
   return {
@@ -122,7 +122,7 @@ function station(value: unknown, index: number): Station {
   };
 }
 
-function block(value: unknown, index: number, length: number): Block {
+export function readBlock(value: unknown, index: number, length: number): Block {
   const path = `blocks[${index}]`;
   const v = object(value, path);
   return {
@@ -141,11 +141,11 @@ export function readCapture(value: unknown): Capture {
   const v = object(value, 'capture');
   const rate = integer(v.rate, 'rate', 1000, 48000);
   const length = integer(v.length, 'length', 256, Math.min(1000000, rate * 60));
-  const stations = array(v.stations, 'stations', 2, 16).map(station).sort((a,b) => compareIds(a.id,b.id));
+  const stations = array(v.stations, 'stations', 2, 16).map((stationValue, i) => readStation(stationValue, i)).sort((a,b) => compareIds(a.id,b.id));
   const ids = new Set(stations.map(mic => mic.id));
   expect(ids.size === stations.length, 'stations', '设备编号重复');
   expect(length * stations.length <= 4_000_000, 'length', '设备与采样点组合超出上限');
-  const blocks = array(v.blocks, 'blocks', 1, 256).map((raw, i) => block(raw, i, length));
+  const blocks = array(v.blocks, 'blocks', 1, 256).map((raw, i) => readBlock(raw, i, length));
   let received = 0;
   for (const entry of blocks) {
     expect(ids.has(entry.station), 'blocks.station', '数据来自未登记设备 ' + entry.station);
@@ -180,7 +180,7 @@ export function area(value: unknown): SearchArea {
   return {...bounds, step, closures};
 }
 
-export function readProfile(value: unknown, input: Capture): Profile {
+export function readProfile(value: unknown, input: Pick<Capture, 'length' | 'rate' | 'stations'>): Profile {
   const v = object(value, 'profile');
   const frame = integer(v.frame ?? 256, 'frame', 64, 2048);
   expect((frame & (frame - 1)) === 0, 'frame', '需要 2 的整数次幂');

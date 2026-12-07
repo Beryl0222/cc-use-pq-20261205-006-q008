@@ -17,6 +17,8 @@ import { compareProfiles,readLabels,review } from './survey/review.js';
 import { dropout,pairAudit } from './survey/sensitivity.js';
 import { Archive } from './output/reports.js';
 import { eventCsv,readRegions,regional } from './output/tables.js';
+import { StagedDesk } from './intake/desk.js';
+import { readStudy } from './intake/schema.js';
 
 const commands={
   inspect:'--data FILE',
@@ -47,6 +49,14 @@ const commands={
   'compare-reports':'--archive DIR --key ID --other ID',
   regions:'--archive DIR --key ID --regions FILE',
   csv:'--archive DIR --key ID',
+  'staged-init':'--desk DIR --study FILE --profile FILE',
+  'staged-step':'--desk DIR --update FILE [--profile FILE]',
+  'staged-freeze':'--desk DIR --candidate ID',
+  'staged-freeze-all':'--desk DIR',
+  'staged-show':'--desk DIR --candidate ID',
+  'staged-ledger':'--desk DIR',
+  'staged-review-run':'--desk DIR --review ID [--profile FILE]',
+  'staged-compare':'--desk DIR --data FILE --profile FILE',
 } as const;
 
 const defaults={type:'string'} as const;
@@ -55,6 +65,7 @@ const options={
   event:defaults,labels:defaults,regions:defaults,beacons:defaults,reference:defaults,
   station:defaults,peer:defaults,start:defaults,end:defaults,length:defaults,bands:defaults,limit:defaults,
   quorum:defaults,share:defaults,low:defaults,high:defaults,x:defaults,y:defaults,depth:defaults,leave:{type:'boolean'},full:{type:'boolean'},help:{type:'boolean'},
+  desk:defaults,update:defaults,study:defaults,candidate:defaults,review:defaults,
 } as const;
 type Key=keyof typeof options;
 
@@ -106,6 +117,38 @@ export function main(args:string[]) {
   if(command==='contrast') return contrast(archive().get(name()).content,archive().get(required('other')).content);
   if(command==='regions') return regional(archive().get(name()).content,readRegions(jsonFile(required('regions'))));
   if(command==='csv') return eventCsv(archive().get(name()).content);
+  if(command.startsWith('staged-')) {
+    const deskDir=required('desk');
+    if(command==='staged-init') {
+      const study=readStudy(jsonFile(required('study')));
+      const stagedProfile=readProfile(jsonFile(required('profile')),study);
+      const desk=StagedDesk.initAt(deskDir,study,stagedProfile);
+      return {desk:desk.state.deskId,actionSeq:desk.state.actionSeq,stations:study.stations.map(station=>station.id)};
+    }
+    const desk=StagedDesk.open(deskDir);
+    if(command==='staged-step') return desk.ingest(jsonFile(required('update')));
+    if(command==='staged-freeze') return desk.freeze(required('candidate'));
+    if(command==='staged-freeze-all') {
+      const ids=desk.state.candidates.filter(candidate=>!candidate.mergedInto && !candidate.frozenId).map(candidate=>candidate.id);
+      return {results:ids.map(id=>desk.freeze(id))};
+    }
+    if(command==='staged-show') {
+      const id=required('candidate');
+      const candidate=desk.state.candidates.find(row=>row.id===id);
+      expect(Boolean(candidate),'candidate','候选不存在 '+id);
+      const freeze=candidate!.frozenId
+        ? desk.state.freezes.find(row=>row.id===candidate!.frozenId)??null : null;
+      const anomalies=desk.state.anomalies.filter(anomaly=>anomaly.associations.some(link=>link.id===id));
+      return {candidate,freeze,anomalies};
+    }
+    if(command==='staged-ledger') return desk.ledgerView();
+    if(command==='staged-review-run') return desk.runReview(required('review'));
+    if(command==='staged-compare') {
+      const stagedCapture=readCapture(jsonFile(required('data')));
+      const stagedProfile=readProfile(jsonFile(required('profile')),stagedCapture);
+      return desk.compareWithCapture(stagedCapture,stagedProfile);
+    }
+  }
   const input=readCapture(jsonFile(required('data')));
   const timeline=new Timeline(input);
   if(command==='inspect') {
